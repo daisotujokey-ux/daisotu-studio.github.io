@@ -217,6 +217,49 @@
         .photos figcaption { font-size: .78rem; padding: 6px 2px 7px; color: var(--ink2); }
         .photos figcaption b { color: var(--ink); }
 
+        /* ---------- 紹介動画（2026-12-11）：左に動画、右に「展開」の表 ---------- */
+
+        .film { padding: clamp(30px, 5vw, 56px) 0 0; }
+
+        .film-body {
+            display: grid;
+            grid-template-columns: minmax(0, 300px) minmax(0, 1fr);
+            gap: clamp(18px, 3.5vw, 40px);
+            align-items: start;
+            padding: clamp(16px, 2.4vw, 24px) 0 clamp(20px, 3vw, 30px);
+            border-bottom: 1px solid var(--ink);
+        }
+
+        .film figure { border: 1px solid var(--ink); background: var(--w1); padding: 6px 6px 0; }
+        .film video { display: block; width: 100%; height: auto; aspect-ratio: 608 / 1318; background: var(--ink); }
+        .film figcaption { font-size: .78rem; padding: 6px 2px 7px; color: var(--ink2); }
+        .film figcaption b { color: var(--ink); }
+
+        .film-flow { border-top: 2px solid var(--ink); }
+        .film-flow h3 { font-family: var(--body); font-weight: 700; font-size: .82rem; color: var(--ink2); padding: 6px 2px; border-bottom: 1px solid var(--ink); }
+        .film-flow ol { list-style: none; }
+        .film-flow li {
+            display: grid;
+            grid-template-columns: 46px minmax(0, 1fr);
+            align-items: center;
+            border-bottom: 1px solid var(--thin);
+        }
+        .film-flow li:last-child { border-bottom: 1px solid var(--ink); }
+        .film-flow li b {
+            display: grid;
+            place-items: center;
+            width: 30px;
+            height: 30px;
+            margin: 9px 8px;
+            font-family: var(--num);
+            font-size: 1.05rem;
+            border: 1px solid var(--ink);
+            background: var(--wc);
+            color: var(--wt, var(--ink));
+        }
+        .film-flow li span { padding: 9px 10px; border-left: 1px solid var(--thin); font-weight: 700; font-size: clamp(1rem, 2vw, 1.2rem); line-height: 1.4; }
+        .film-note { margin-top: 10px; font-size: .8rem; color: var(--ink2); }
+
         /* ---------- 出馬表 ---------- */
 
         .card { padding: clamp(30px, 5vw, 56px) 0 0; }
@@ -447,6 +490,7 @@
         @media (max-width: 900px) {
             .front { grid-template-columns: 1fr; }
             .photos { max-width: 560px; }
+            .film-body { grid-template-columns: minmax(0, 260px) minmax(0, 1fr); }
             .runner { grid-template-columns: 52px 130px 1fr; }
             .runner .mark { display: none; }
             .ads-body { grid-template-columns: 1fr; }
@@ -456,6 +500,8 @@
         /* スマホ・iPhone Duo を閉じた時 */
         @media (max-width: 600px) {
             .topline nav a:not(:first-child) { display: none; }
+            .film-body { grid-template-columns: 1fr; }
+            .film figure { max-width: 320px; margin: 0 auto; width: 100%; }
             .masthead { grid-template-columns: auto 1fr; row-gap: 10px; }
             .masthead .icon { width: 64px; grid-row: 1; grid-column: 1; }
             .stamp { grid-row: 1; grid-column: 2; width: 84px; }
@@ -529,6 +575,33 @@
             <div class="photos">
                 <figure><img src="monsters_race.jpg" alt="レースの画面" width="600" height="1298"><figcaption><b>レース</b>　スティックで位置を取る</figcaption></figure>
                 <figure><img src="monsters_stable.jpg" alt="馬房の画面" width="600" height="1298"><figcaption><b>馬房</b>　7日間で育てる</figcaption></figure>
+            </div>
+        </section>
+
+        <section class="film" id="film">
+            <div class="sec-head">
+                <h2>動画で見る</h2>
+                <span>25秒</span>
+            </div>
+
+            <div class="film-body">
+                <figure>
+                    <video src="monsters_pv.mp4?v=20261211" poster="monsters_pv_poster.jpg?v=20261211" controls playsinline preload="none" width="608" height="1318" aria-label="超絶競馬モンスターズの紹介動画（25秒）"></video>
+                    <figcaption><b>紹介動画</b>　再生すると音が出ます</figcaption>
+                </figure>
+
+                <div class="film-flow">
+                    <h3>動画の展開</h3>
+                    <ol>
+                        <li style="--wc: var(--w1)"><b>1</b><span>遊びに来た色んなキャラを</span></li>
+                        <li style="--wc: var(--w2); --wt: #fff"><b>2</b><span>捕まえて</span></li>
+                        <li style="--wc: var(--w3); --wt: #fff"><b>3</b><span>育てて</span></li>
+                        <li style="--wc: var(--w4); --wt: #fff"><b>4</b><span>勝ちまくって</span></li>
+                        <li style="--wc: #f2c81d"><b>5</b><span>G1を目指せ！</span></li>
+                        <li style="--wc: #1f8a3b; --wt: #fff"><b>6</b><span>最強を目指して、歴史を繋げ</span></li>
+                    </ol>
+                    <p class="film-note">牧場・勝負・馬房・レース・交配の順に映ります。</p>
+                </div>
             </div>
         </section>
 
