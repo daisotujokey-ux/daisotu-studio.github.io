@@ -121,28 +121,14 @@ const $=id=>document.getElementById(id);
 const FS='https://firestore.googleapis.com/v1/projects/daisotu-boxing/databases/(default)/documents';
 const store={get(k){try{return localStorage.getItem(k);}catch(e){return null;}},set(k,v){try{localStorage.setItem(k,v);}catch(e){}}};
 let panelMode='view';
-let rankCache=null;
 const TOP=20; // 一覧に出す人数
-const RANK_TTL=15*60000; // 無料枠の節約：ランキングは端末ごとに15分に1回だけ読みこむ
-function readCache(){
-  if(!rankCache){try{const c=JSON.parse(store.get('boxing_rank')||'null');if(c&&Array.isArray(c.rows)&&c.top===TOP)rankCache=c;}catch(e){}}
-  return rankCache;
-}
-function saveCache(){try{store.set('boxing_rank',JSON.stringify(rankCache));}catch(e){}}
-// 上位TOP人。同じ人数は同じ順位にする。1分以内の読み直しは前の結果を使う
-async function loadRank(force){
-  const c=readCache();
-  if(!force&&c&&Math.abs(Date.now()-c.t)<RANK_TTL)return c.rows;
-  const r=await fetch(FS+':runQuery',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({structuredQuery:{from:[{collectionId:'boxing_scores'}],orderBy:[{field:{fieldPath:'ko'},direction:'DESCENDING'}],limit:TOP}})});
-  if(!r.ok)throw new Error('load '+r.status);
-  const rows=(await r.json()).filter(x=>x.document&&x.document.fields).map(x=>{
-    const f=x.document.fields;
-    return{id:x.document.name,name:String((f.name&&f.name.stringValue)||'ななし'),ko:Number((f.ko&&f.ko.integerValue)||0),at:String((f.at&&f.at.timestampValue)||'')};
-  }).sort((a,b)=>b.ko-a.ko||(a.at<b.at?-1:1));
-  let rk=0;rows.forEach((x,i)=>{if(i===0||x.ko<rows[i-1].ko)rk=i+1;x.rank=rk;});
-  rankCache={t:Date.now(),top:TOP,rows};saveCache();
-  return rows;
+// ランキングは15分おきに1枚のファイルへ書き出してあり、ゲームはそれを読む。
+// Firestoreを直接読むのは「登録」と「圏外の自分の順位（数えるだけ）」の時だけ（無料枠の節約）。
+const RANK_URL='https://raw.githubusercontent.com/daisotujokey-ux/daisotu-studio.github.io/ranking-data/ranking.json';
+let snap=null;
+function readSnap(){
+  if(!snap){try{const c=JSON.parse(store.get('boxing_snap')||'null');if(c&&Array.isArray(c.rows))snap=c;}catch(e){}}
+  return snap;
 }
 async function countScores(where){
   const q={from:[{collectionId:'boxing_scores'}]};if(where)q.where=where;
@@ -151,19 +137,62 @@ async function countScores(where){
   if(!r.ok)throw new Error('count '+r.status);
   return Number((await r.json())[0].result.aggregateFields.n.integerValue);
 }
-// 自分の順位。一覧の中にいればそこから、圏外なら「自分より上の人数＋1」で出す
-async function myRank(rows){
-  const uid=store.get('boxing_uid');if(!uid)return null;
-  const me=rows.find(x=>x.id===DOCS+uid);
-  let ko,rank;
-  if(me){ko=me.ko;rank=me.rank;}
-  else{
-    const r=await fetch(FS+'/boxing_scores/'+uid);if(!r.ok)return null;
-    const f=(await r.json()).fields;ko=Number(f.ko.integerValue);
-    rank=1+await countScores({fieldFilter:{field:{fieldPath:'ko'},op:'GREATER_THAN',value:{integerValue:String(ko)}}});
+// ファイルがまだ無い時などの予備：Firestoreから直接読む
+async function loadDirect(){
+  const r=await fetch(FS+':runQuery',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({structuredQuery:{from:[{collectionId:'boxing_scores'}],orderBy:[{field:{fieldPath:'ko'},direction:'DESCENDING'}],limit:TOP}})});
+  if(!r.ok)throw new Error('load '+r.status);
+  const rows=(await r.json()).filter(x=>x.document&&x.document.fields).map(x=>{
+    const f=x.document.fields;
+    return{id:x.document.name.split('/').pop(),name:String((f.name&&f.name.stringValue)||'ななし'),ko:Number((f.ko&&f.ko.integerValue)||0),at:String((f.at&&f.at.timestampValue)||'')};
+  });
+  return{rows,total:rows.length<TOP?rows.length:await countScores(null)};
+}
+// 2分以内は読み直さない。読めない時は、前に読んだものを使う
+async function loadSnap(){
+  const c=readSnap();
+  if(c&&Math.abs(Date.now()-c.f)<120000)return c;
+  let j=null;
+  try{
+    const r=await fetch(RANK_URL+'?b='+Math.floor(Date.now()/300000),{cache:'no-store'});
+    if(!r.ok)throw new Error('snap '+r.status);
+    j=await r.json();
+  }catch(e){
+    if(c)return c;
+    j=await loadDirect();
   }
-  const total=rows.length<TOP?rows.length:await countScores(null);
-  return{ko,rank,total};
+  snap={f:Date.now(),total:Number(j.total)||0,rows:(j.rows||[]).slice(0,TOP).map(x=>({id:String(x.id),name:String(x.name),ko:Number(x.ko)||0,at:String(x.at||'')}))};
+  store.set('boxing_snap',JSON.stringify(snap));
+  return snap;
+}
+// ファイルは最大15分おくれるので、この端末で登録した自分の記録を重ねてから順位をつける
+function withMine(s){
+  const uid=store.get('boxing_uid'),reg=Number(store.get('boxing_reg'))||0;
+  let rows=s.rows.slice();
+  if(uid&&reg>0){
+    const i=rows.findIndex(x=>x.id===uid);
+    if(i<0||rows[i].ko<reg){
+      if(i>=0)rows.splice(i,1);
+      if(rows.length<TOP||reg>rows[rows.length-1].ko)
+        rows.push({id:uid,name:store.get('boxing_name')||'あなた',ko:reg,at:store.get('boxing_at')||new Date().toISOString()});
+    }
+  }
+  rows.sort((a,b)=>b.ko-a.ko||(a.at<b.at?-1:1));rows=rows.slice(0,TOP);
+  let rk=0;rows.forEach((x,i)=>{if(i===0||x.ko<rows[i-1].ko)rk=i+1;x.rank=rk;});
+  return{rows,total:Math.max(s.total,rows.length)};
+}
+// 自分の順位。一覧の中にいればそこから、圏外なら「自分より上の人数＋1」（30分は前の結果を使う）
+async function myRank(rows,total){
+  const uid=store.get('boxing_uid'),reg=Number(store.get('boxing_reg'))||0;
+  if(!uid||!reg)return null;
+  const me=rows.find(x=>x.id===uid);
+  if(me)return{ko:reg,rank:me.rank,total};
+  let c=null;try{c=JSON.parse(store.get('boxing_myrank')||'null');}catch(e){}
+  if(!(c&&c.ko===reg&&Math.abs(Date.now()-c.t)<30*60000)){
+    const n=await countScores({fieldFilter:{field:{fieldPath:'ko'},op:'GREATER_THAN',value:{integerValue:String(reg)}}});
+    c={ko:reg,rank:n+1,t:Date.now()};store.set('boxing_myrank',JSON.stringify(c));
+  }
+  return{ko:reg,rank:c.rank,total:Math.max(total,c.rank)};
 }
 const KEY='AIzaSyDUOEdYZkOujAd1hRBckJ9ZL6II7C45eKE'; // Firebaseのウェブ用の公開キー（秘密ではない）
 const DOCS='projects/daisotu-boxing/databases/(default)/documents/boxing_scores/';
@@ -193,66 +222,66 @@ async function sendScore(name,ko){
 }
 function cleanName(s){return Array.from(String(s).replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g,'').trim()).slice(0,10).join('');}
 let rankSeq=0;
-async function showRank(force){
+async function showRank(){
   const seq=++rankSeq,ol=$('pList'),me=$('pMe');ol.textContent='';me.textContent='';
   const li=document.createElement('li');li.textContent='読みこみ中…';ol.appendChild(li);
-  let rows;
-  try{rows=await loadRank(force);}
+  let d;
+  try{d=withMine(await loadSnap());}
   catch(e){if(seq!==rankSeq)return;ol.textContent='';const er=document.createElement('li');er.textContent='ランキングを読みこめませんでした';ol.appendChild(er);return;}
   if(seq!==rankSeq)return;
-  ol.textContent='';
+  const rows=d.rows;ol.textContent='';
   if(!rows.length){const e=document.createElement('li');e.textContent='まだ記録がありません。最初の1人になろう';ol.appendChild(e);return;}
-  const mine=DOCS+store.get('boxing_uid');let myLi=null;
+  const mine=store.get('boxing_uid');let myLi=null;
   for(const r of rows){
     const e=document.createElement('li');if(r.id===mine){e.className='me';myLi=e;}
     for(const [c,v] of [['rk',r.rank+'位'],['nm',r.name],['ko',r.ko+'人抜き']]){const sp=document.createElement('span');sp.className=c;sp.textContent=v;e.appendChild(sp);}
     ol.appendChild(e);
   }
   ol.scrollTop=0;if(myLi)ol.scrollTop=Math.max(0,myLi.offsetTop-ol.offsetTop-ol.clientHeight/2);
+  const reg=Number(store.get('boxing_reg'))||0;
   try{
-    const c=rankCache,uid=store.get('boxing_uid')||'';
-    let m=c&&c.uid===uid?c.me:undefined;
-    if(m===undefined){m=await myRank(rows);if(c){c.me=m;c.uid=uid;saveCache();}}
-    if(seq!==rankSeq)return;
+    const m=await myRank(rows,d.total);if(seq!==rankSeq)return;
     me.textContent=m?'あなたは '+m.rank+'位（'+m.total+'人中）　'+m.ko+'人抜き':'あなたはまだ登録していません';
-  }catch(e){}
+  }catch(e){if(seq===rankSeq&&reg)me.textContent='あなたの記録 '+reg+'人抜き（順位は集計中）';}
 }
 function openPanel(mode){
   panelMode=mode;
-  const best=Number(store.get('boxing_best'))||0;
+  const prev=Number(store.get('boxing_best'))||0;let best=prev;
   if(mode==='lose'){
-    if(G.ko>best)store.set('boxing_best',String(G.ko));
+    if(G.ko>best){best=G.ko;store.set('boxing_best',String(best));}
     $('pTitle').textContent=G.ko+'人抜き';
-    $('pSub').textContent=G.ko>best&&G.ko>0?'自己ベスト更新！':'自己ベスト '+Math.max(best,G.ko)+'人抜き';
+    $('pSub').textContent=G.ko>prev&&G.ko>0?'自己ベスト更新！':'自己ベスト '+best+'人抜き';
     $('pClose').textContent='もう一度';
   }else{
     $('pTitle').textContent='全国ランキング TOP'+TOP;
     $('pSub').textContent=(best?'自己ベスト '+best+'人抜き　':'')+'（15分ごとに更新）';
     $('pClose').textContent='とじる';
   }
-  const reg=Number(store.get('boxing_reg'))||0;
-  const can=mode==='lose'&&G.ko>=1&&!G.sent&&G.ko>reg;
+  // 登録できるのは「まだ登録していない自己ベスト」。前に送れなかった記録も、あとから登録できる
+  const reg=Number(store.get('boxing_reg'))||0,can=best>=1&&best>reg;
   $('pForm').hidden=!can;$('pSend').disabled=false;
   $('pName').value=store.get('boxing_name')||'';
-  $('pMsg').textContent=mode!=='lose'?'':G.ko<1?'1人でも倒すとランキングに登録できます':
-    can?(reg?'記録更新！登録すると、前の記録（'+reg+'人抜き）と入れかわります':'名前を入れて登録すると、全国ランキングに載ります'):
-    G.sent?'':'ランキングの記録（'+reg+'人抜き）はそのまま残ります';
+  $('pMsg').textContent=can?(mode==='lose'&&G.ko===best?
+      (reg?'記録更新！登録すると、前の記録（'+reg+'人抜き）と入れかわります':'名前を入れて登録すると、全国ランキングに載ります'):
+      '自己ベスト（'+best+'人抜き）がまだ登録されていません。登録できます'):
+    mode!=='lose'?'':best<1?'1人でも倒すとランキングに登録できます':reg?'ランキングの記録（'+reg+'人抜き）はそのまま残ります':'';
   $('panel').hidden=false;showRank();
 }
 $('pForm').addEventListener('submit',async e=>{
   e.preventDefault();
-  if(G.sent||panelMode!=='lose'||G.ko<1)return;
+  const best=Number(store.get('boxing_best'))||0,had=Number(store.get('boxing_reg'))||0;
+  if(best<1||best<=had)return;
   const name=cleanName($('pName').value);
   if(!name){$('pMsg').textContent='名前を入れてください';return;}
   $('pSend').disabled=true;$('pMsg').textContent='送信中…';
   try{
-    const had=Number(store.get('boxing_reg'))||0,res=await sendScore(name,Math.min(200,G.ko));
-    G.sent=true;store.set('boxing_name',name);
-    if(res==='saved')store.set('boxing_reg',String(G.ko));
+    const res=await sendScore(name,Math.min(200,best));
+    store.set('boxing_name',name);store.set('boxing_reg',String(best));
+    if(res==='saved'){store.set('boxing_at',new Date().toISOString());store.set('boxing_myrank','');}
     $('pForm').hidden=true;
     $('pMsg').textContent=res==='kept'?'これまでの記録のほうが高いので、ランキングはそのままです':had?'記録を更新しました':'登録しました';
-    showRank(true);
-  }catch(err){$('pSend').disabled=false;$('pMsg').textContent='送信できませんでした。もう一度ためしてください';}
+    showRank();
+  }catch(err){$('pSend').disabled=false;$('pMsg').textContent='送信できませんでした。あとで「ランキング」からも登録できます';}
 });
 $('pClose').addEventListener('click',()=>{
   $('panel').hidden=true;
