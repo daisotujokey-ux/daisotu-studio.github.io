@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>めんこ 3D叩きつけ試作</title>
-<meta name="claude:search" content="デコボコの3D地形に、指でスワイプしてめんこを叩きつける物理シミュレーションの試作です。指を離した所に、スワイプした向きから札が飛んできます。端末の傾きで視点を変えることもできます。スワイプが速いほど強く叩きつけられ、衝撃で周りの相手の札が跳ねてひっくり返ります。返した札は自分のものになり、場外に飛ぶこともあります。2本指で視点を回せます。">
+<meta name="claude:search" content="デコボコの3D地形に、指でスワイプしてめんこを叩きつける物理シミュレーションの試作です。指を離した所に、スワイプした向きから札が飛んできます。画面下の丸いレバーで視点を回せます。スワイプが速いほど強く叩きつけられ、衝撃で周りの相手の札が跳ねてひっくり返ります。返した札は自分のものになり、場外に飛ぶこともあります。2本指で視点を回せます。">
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#2a1a0e;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;font-family:"Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif;color:#fff}
 #stage,#stage canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
@@ -18,11 +18,12 @@ html,body{margin:0;height:100%;overflow:hidden;background:#2a1a0e;touch-action:n
 #btns button{min-width:44px;height:44px;border:0;border-radius:12px;background:rgba(42,26,14,.82);color:#fff;font-size:15px;font-weight:800;font-family:inherit;padding:0 10px}
 #btns button:active{background:#d9482b}
 #btns button:focus-visible{outline:3px solid #ffd27a}
-#hint{position:fixed;left:50%;bottom:calc(max(14px,env(safe-area-inset-bottom)) + 66px);transform:translateX(-50%);background:rgba(42,26,14,.82);border-radius:999px;padding:9px 16px;font-size:14px;font-weight:700;width:max-content;max-width:calc(100vw - 24px);box-sizing:border-box;text-align:center;pointer-events:none}
+#hint{position:fixed;left:50%;bottom:calc(max(14px,env(safe-area-inset-bottom)) + 118px);transform:translateX(-50%);background:rgba(42,26,14,.82);border-radius:999px;padding:9px 16px;font-size:14px;font-weight:700;width:max-content;max-width:calc(100vw - 24px);box-sizing:border-box;text-align:center;pointer-events:none}
 #hint b{color:#ffd27a}
-#lever{position:fixed;left:50%;bottom:max(14px,env(safe-area-inset-bottom));transform:translateX(-50%);width:210px;height:56px;border-radius:28px;background:rgba(42,26,14,.85);border:2px solid rgba(245,234,214,.35);box-sizing:border-box;touch-action:none}
-#lever span{position:absolute;top:50%;transform:translateY(-50%);font-size:14px;color:#e8cfa4;pointer-events:none}
-#lever .la{left:14px}#lever .ra{right:14px}
+#lever{position:fixed;left:50%;bottom:max(14px,env(safe-area-inset-bottom));transform:translateX(-50%);width:108px;height:108px;border-radius:50%;background:rgba(42,26,14,.85);border:2px solid rgba(245,234,214,.35);box-sizing:border-box;touch-action:none}
+#lever span{position:absolute;font-size:12px;color:#e8cfa4;pointer-events:none;line-height:1}
+#lever .la{left:8px;top:50%;margin-top:-6px}#lever .ra{right:8px;top:50%;margin-top:-6px}
+#lever .ua{top:7px;left:50%;margin-left:-6px}#lever .da{bottom:7px;left:50%;margin-left:-6px}
 #knob{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;background:#d9482b;border:3px solid #f5ead6;box-sizing:border-box;pointer-events:none;transition:transform .15s}
 #lever.on #knob{transition:none;background:#e8673f}
 #load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#2a1a0e;font-size:16px;color:#f5ead6;text-align:center;padding:20px}
@@ -40,11 +41,10 @@ html,body{margin:0;height:100%;overflow:hidden;background:#2a1a0e;touch-action:n
   <button id="bl" aria-label="視点を左に回す">↺</button>
   <button id="br" aria-label="視点を右に回す">↻</button>
   <button id="bv">視点</button>
-  <button id="bg">ジャイロ</button>
   <button id="bn">新しい地形</button>
  </div>
 </div>
-<div id="lever" role="slider" aria-label="視点を回すレバー"><span class="la">◀</span><span class="ra">▶</span><div id="knob"></div></div>
+<div id="lever" role="slider" aria-label="視点を回すレバー"><span class="ua">▲</span><span class="la">◀</span><span class="ra">▶</span><span class="da">▼</span><div id="knob"></div></div>
 <div id="hint">指で<b>シュッ</b>とスワイプ。<b>離した所</b>に叩きつける</div>
 
 <script type="module">
@@ -183,7 +183,7 @@ function doShock(s){
 const CV={th:0,ph:.78,r:17,tth:0,tph:.78,tr:17};
 function updCam(dt){const k=1-Math.pow(.001,dt);CV.th+=(CV.tth-CV.th)*k;CV.ph+=(CV.tph-CV.ph)*k;CV.r+=(CV.tr-CV.r)*k;
  const sx=(Math.random()-.5)*shake,sy=(Math.random()-.5)*shake;shake*=Math.pow(.01,dt);
- GY.th+=(GY.tth-GY.th)*k*.6;GY.ph+=(GY.tph-GY.ph)*k*.6;const th=CV.th+GY.th,ph=clamp(CV.ph+GY.ph,.15,1.25);
+ const th=CV.th,ph=CV.ph;
  cam.position.set(CV.r*Math.sin(ph)*Math.sin(th)+sx,CV.r*Math.cos(ph)+sy,CV.r*Math.sin(ph)*Math.cos(th));cam.lookAt(0,-.5,0);}
 $('bl').onclick=()=>{CV.tth-=Math.PI/4;};
 $('br').onclick=()=>{CV.tth+=Math.PI/4;};
@@ -229,21 +229,9 @@ function up(e){if(!ptrs.has(e.pointerId))return;ptrs.delete(e.pointerId);
  if(ptrs.size<2)orb=null;drawTrail();}
 dom.addEventListener('pointerup',up);dom.addEventListener('pointercancel',up);
 
-// ---- ジャイロ ----
-const GY={on:false,b0:null,g0:null,got:false,th:0,ph:0,tth:0,tph:0};
-$('bg').onclick=async()=>{
- if(GY.on){GY.on=false;GY.tth=GY.tph=0;$('bg').textContent='ジャイロ';return;}
- try{if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function'){const r=await DeviceOrientationEvent.requestPermission();if(r!=='granted'){hint('センサーの使用が許可されませんでした');return;}}}
- catch(err){hint('ここではセンサーが使えません');return;}
- GY.on=true;GY.b0=null;GY.got=false;$('bg').textContent='ジャイロ中';hint('置いた角度を水平として覚えます');
- setTimeout(()=>{if(GY.on&&!GY.got){GY.on=false;$('bg').textContent='ジャイロ';hint('ここではセンサーが使えません');}},1800);};
-addEventListener('deviceorientation',e=>{if(!GY.on||e.beta==null)return;GY.got=true;if(GY.b0===null){GY.b0=e.beta;GY.g0=e.gamma;}
- if(ptrs.size)return;const dz=v=>Math.abs(v)<2?0:v-Math.sign(v)*2;
- const db=clamp(dz(e.beta-GY.b0),-30,30),dg=clamp(dz(e.gamma-GY.g0),-30,30);GY.tth=dg/30*.6;GY.tph=db/30*.35;});
-
 // ---- 視点レバー ----
 const LV={on:false,id:null,x:0,y:0},lever=$('lever'),knob=$('knob');
-function lvMove(e){const r=lever.getBoundingClientRect(),mx=r.width/2-26;LV.x=clamp((e.clientX-(r.left+r.width/2))/mx,-1,1);LV.y=clamp((e.clientY-(r.top+r.height/2))/40,-1,1);knob.style.transform=`translate(${LV.x*mx}px,${LV.y*8}px)`;}
+function lvMove(e){const r=lever.getBoundingClientRect(),R=r.width/2-24;let dx=e.clientX-(r.left+r.width/2),dy=e.clientY-(r.top+r.height/2);const l=Math.hypot(dx,dy);if(l>R){dx*=R/l;dy*=R/l;}LV.x=dx/R;LV.y=dy/R;knob.style.transform=`translate(${dx}px,${dy}px)`;}
 lever.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();try{lever.setPointerCapture(e.pointerId);}catch(_){}LV.on=true;LV.id=e.pointerId;lever.classList.add('on');lvMove(e);});
 lever.addEventListener('pointermove',e=>{if(LV.on&&e.pointerId===LV.id){e.preventDefault();lvMove(e);}});
 function lvUp(e){if(e.pointerId!==LV.id)return;LV.on=false;LV.x=LV.y=0;lever.classList.remove('on');knob.style.transform='';}
@@ -269,7 +257,7 @@ let last=performance.now();
 function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;
  world.step(1/180,dt,8);while(shocks.length)doShock(shocks.shift());safety();
  for(const c of cards){c.mesh.position.copy(c.body.position);c.mesh.quaternion.copy(c.body.quaternion);}
- if(LV.on){CV.tth+=LV.x*Math.abs(LV.x)*2.8*dt;CV.tph=clamp(CV.tph+LV.y*.9*dt,.2,1.15);}
+ if(LV.on){CV.tth+=LV.x*Math.abs(LV.x)*2.8*dt;CV.tph=clamp(CV.tph+LV.y*Math.abs(LV.y)*1.2*dt,.2,1.15);}
  judge(dt);updCam(dt);
  for(let i=rings.length-1;i>=0;i--){const g=rings[i];g.t+=dt;const k=g.t/.45;g.m.scale.setScalar(g.r*(.25+.75*Math.sqrt(Math.min(k,1))));g.m.material.opacity=.9*(1-k);if(k>=1){scene.remove(g.m);g.m.geometry.dispose();g.m.material.dispose();rings.splice(i,1);}}
  for(let i=labels.length-1;i>=0;i--){const l=labels[i];l.t+=dt;v3.copy(l.p);v3.y+=l.t*.8;v3.project(cam);
