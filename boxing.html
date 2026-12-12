@@ -122,11 +122,12 @@ const FS='https://firestore.googleapis.com/v1/projects/daisotu-boxing/databases/
 const store={get(k){try{return localStorage.getItem(k);}catch(e){return null;}},set(k,v){try{localStorage.setItem(k,v);}catch(e){}}};
 let panelMode='view';
 let rankCache=null;
-// 上位100人。同じ人数は同じ順位にする。1分以内の読み直しは前の結果を使う
+const TOP=20; // 一覧に出す人数
+// 上位TOP人。同じ人数は同じ順位にする。1分以内の読み直しは前の結果を使う
 async function loadRank(force){
   if(!force&&rankCache&&Date.now()-rankCache.t<60000)return rankCache.rows;
   const r=await fetch(FS+':runQuery',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({structuredQuery:{from:[{collectionId:'boxing_scores'}],orderBy:[{field:{fieldPath:'ko'},direction:'DESCENDING'}],limit:100}})});
+    body:JSON.stringify({structuredQuery:{from:[{collectionId:'boxing_scores'}],orderBy:[{field:{fieldPath:'ko'},direction:'DESCENDING'}],limit:TOP}})});
   if(!r.ok)throw new Error('load '+r.status);
   const rows=(await r.json()).filter(x=>x.document&&x.document.fields).map(x=>{
     const f=x.document.fields;
@@ -143,7 +144,7 @@ async function countScores(where){
   if(!r.ok)throw new Error('count '+r.status);
   return Number((await r.json())[0].result.aggregateFields.n.integerValue);
 }
-// 自分の順位。100位以内なら一覧から、圏外なら「自分より上の人数＋1」で出す
+// 自分の順位。一覧の中にいればそこから、圏外なら「自分より上の人数＋1」で出す
 async function myRank(rows){
   const uid=store.get('boxing_uid');if(!uid)return null;
   const me=rows.find(x=>x.id===DOCS+uid);
@@ -154,7 +155,7 @@ async function myRank(rows){
     const f=(await r.json()).fields;ko=Number(f.ko.integerValue);
     rank=1+await countScores({fieldFilter:{field:{fieldPath:'ko'},op:'GREATER_THAN',value:{integerValue:String(ko)}}});
   }
-  const total=rows.length<100?rows.length:await countScores(null);
+  const total=rows.length<TOP?rows.length:await countScores(null);
   return{ko,rank,total};
 }
 const KEY='AIzaSyDUOEdYZkOujAd1hRBckJ9ZL6II7C45eKE'; // Firebaseのウェブ用の公開キー（秘密ではない）
@@ -215,7 +216,7 @@ function openPanel(mode){
     $('pSub').textContent=G.ko>best&&G.ko>0?'自己ベスト更新！':'自己ベスト '+Math.max(best,G.ko)+'人抜き';
     $('pClose').textContent='もう一度';
   }else{
-    $('pTitle').textContent='全国ランキング TOP100';
+    $('pTitle').textContent='全国ランキング TOP'+TOP;
     $('pSub').textContent=best?'自己ベスト '+best+'人抜き':'';
     $('pClose').textContent='とじる';
   }
