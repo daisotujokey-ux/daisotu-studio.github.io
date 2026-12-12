@@ -5,6 +5,11 @@ on:
   schedule:
     - cron: '3,18,33,48 * * * *'
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - scripts/boxing-ranking.mjs
+      - .github/workflows/boxing-ranking.yml
 permissions:
   contents: write
 concurrency:
