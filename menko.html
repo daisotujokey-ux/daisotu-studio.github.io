@@ -18,8 +18,13 @@ html,body{margin:0;height:100%;overflow:hidden;background:#2a1a0e;touch-action:n
 #btns button{min-width:44px;height:44px;border:0;border-radius:12px;background:rgba(42,26,14,.82);color:#fff;font-size:15px;font-weight:800;font-family:inherit;padding:0 10px}
 #btns button:active{background:#d9482b}
 #btns button:focus-visible{outline:3px solid #ffd27a}
-#hint{position:fixed;left:50%;bottom:max(16px,env(safe-area-inset-bottom));transform:translateX(-50%);background:rgba(42,26,14,.82);border-radius:999px;padding:9px 18px;font-size:14px;font-weight:700;white-space:nowrap;pointer-events:none}
+#hint{position:fixed;left:50%;bottom:calc(max(14px,env(safe-area-inset-bottom)) + 66px);transform:translateX(-50%);background:rgba(42,26,14,.82);border-radius:999px;padding:9px 16px;font-size:14px;font-weight:700;width:max-content;max-width:calc(100vw - 24px);box-sizing:border-box;text-align:center;pointer-events:none}
 #hint b{color:#ffd27a}
+#lever{position:fixed;left:50%;bottom:max(14px,env(safe-area-inset-bottom));transform:translateX(-50%);width:210px;height:56px;border-radius:28px;background:rgba(42,26,14,.85);border:2px solid rgba(245,234,214,.35);box-sizing:border-box;touch-action:none}
+#lever span{position:absolute;top:50%;transform:translateY(-50%);font-size:14px;color:#e8cfa4;pointer-events:none}
+#lever .la{left:14px}#lever .ra{right:14px}
+#knob{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;background:#d9482b;border:3px solid #f5ead6;box-sizing:border-box;pointer-events:none;transition:transform .15s}
+#lever.on #knob{transition:none;background:#e8673f}
 #load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#2a1a0e;font-size:16px;color:#f5ead6;text-align:center;padding:20px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
@@ -39,6 +44,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#2a1a0e;touch-action:n
   <button id="bn">新しい地形</button>
  </div>
 </div>
+<div id="lever" role="slider" aria-label="視点を回すレバー"><span class="la">◀</span><span class="ra">▶</span><div id="knob"></div></div>
 <div id="hint">指で<b>シュッ</b>とスワイプ。<b>離した所</b>に叩きつける</div>
 
 <script type="module">
@@ -235,6 +241,14 @@ addEventListener('deviceorientation',e=>{if(!GY.on||e.beta==null)return;GY.got=t
  if(ptrs.size)return;const dz=v=>Math.abs(v)<2?0:v-Math.sign(v)*2;
  const db=clamp(dz(e.beta-GY.b0),-30,30),dg=clamp(dz(e.gamma-GY.g0),-30,30);GY.tth=dg/30*.6;GY.tph=db/30*.35;});
 
+// ---- 視点レバー ----
+const LV={on:false,id:null,x:0,y:0},lever=$('lever'),knob=$('knob');
+function lvMove(e){const r=lever.getBoundingClientRect(),mx=r.width/2-26;LV.x=clamp((e.clientX-(r.left+r.width/2))/mx,-1,1);LV.y=clamp((e.clientY-(r.top+r.height/2))/40,-1,1);knob.style.transform=`translate(${LV.x*mx}px,${LV.y*8}px)`;}
+lever.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();try{lever.setPointerCapture(e.pointerId);}catch(_){}LV.on=true;LV.id=e.pointerId;lever.classList.add('on');lvMove(e);});
+lever.addEventListener('pointermove',e=>{if(LV.on&&e.pointerId===LV.id){e.preventDefault();lvMove(e);}});
+function lvUp(e){if(e.pointerId!==LV.id)return;LV.on=false;LV.x=LV.y=0;lever.classList.remove('on');knob.style.transform='';}
+lever.addEventListener('pointerup',lvUp);lever.addEventListener('pointercancel',lvUp);
+
 // ---- 判定 ----
 function judge(dt){
  for(const c of cards){if(c.out)continue;const b=c.body;
@@ -255,6 +269,7 @@ let last=performance.now();
 function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;
  world.step(1/180,dt,8);while(shocks.length)doShock(shocks.shift());safety();
  for(const c of cards){c.mesh.position.copy(c.body.position);c.mesh.quaternion.copy(c.body.quaternion);}
+ if(LV.on){CV.tth+=LV.x*Math.abs(LV.x)*2.8*dt;CV.tph=clamp(CV.tph+LV.y*.9*dt,.2,1.15);}
  judge(dt);updCam(dt);
  for(let i=rings.length-1;i>=0;i--){const g=rings[i];g.t+=dt;const k=g.t/.45;g.m.scale.setScalar(g.r*(.25+.75*Math.sqrt(Math.min(k,1))));g.m.material.opacity=.9*(1-k);if(k>=1){scene.remove(g.m);g.m.geometry.dispose();g.m.material.dispose();rings.splice(i,1);}}
  for(let i=labels.length-1;i>=0;i--){const l=labels[i];l.t+=dt;v3.copy(l.p);v3.y+=l.t*.8;v3.project(cam);
