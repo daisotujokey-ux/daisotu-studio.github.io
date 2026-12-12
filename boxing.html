@@ -123,9 +123,16 @@ const store={get(k){try{return localStorage.getItem(k);}catch(e){return null;}},
 let panelMode='view';
 let rankCache=null;
 const TOP=20; // 一覧に出す人数
+const RANK_TTL=15*60000; // 無料枠の節約：ランキングは端末ごとに15分に1回だけ読みこむ
+function readCache(){
+  if(!rankCache){try{const c=JSON.parse(store.get('boxing_rank')||'null');if(c&&Array.isArray(c.rows)&&c.top===TOP)rankCache=c;}catch(e){}}
+  return rankCache;
+}
+function saveCache(){try{store.set('boxing_rank',JSON.stringify(rankCache));}catch(e){}}
 // 上位TOP人。同じ人数は同じ順位にする。1分以内の読み直しは前の結果を使う
 async function loadRank(force){
-  if(!force&&rankCache&&Date.now()-rankCache.t<60000)return rankCache.rows;
+  const c=readCache();
+  if(!force&&c&&Math.abs(Date.now()-c.t)<RANK_TTL)return c.rows;
   const r=await fetch(FS+':runQuery',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({structuredQuery:{from:[{collectionId:'boxing_scores'}],orderBy:[{field:{fieldPath:'ko'},direction:'DESCENDING'}],limit:TOP}})});
   if(!r.ok)throw new Error('load '+r.status);
@@ -134,7 +141,7 @@ async function loadRank(force){
     return{id:x.document.name,name:String((f.name&&f.name.stringValue)||'ななし'),ko:Number((f.ko&&f.ko.integerValue)||0),at:String((f.at&&f.at.timestampValue)||'')};
   }).sort((a,b)=>b.ko-a.ko||(a.at<b.at?-1:1));
   let rk=0;rows.forEach((x,i)=>{if(i===0||x.ko<rows[i-1].ko)rk=i+1;x.rank=rk;});
-  rankCache={t:Date.now(),rows};
+  rankCache={t:Date.now(),top:TOP,rows};saveCache();
   return rows;
 }
 async function countScores(where){
@@ -203,7 +210,10 @@ async function showRank(force){
   }
   ol.scrollTop=0;if(myLi)ol.scrollTop=Math.max(0,myLi.offsetTop-ol.offsetTop-ol.clientHeight/2);
   try{
-    const m=await myRank(rows);if(seq!==rankSeq)return;
+    const c=rankCache,uid=store.get('boxing_uid')||'';
+    let m=c&&c.uid===uid?c.me:undefined;
+    if(m===undefined){m=await myRank(rows);if(c){c.me=m;c.uid=uid;saveCache();}}
+    if(seq!==rankSeq)return;
     me.textContent=m?'あなたは '+m.rank+'位（'+m.total+'人中）　'+m.ko+'人抜き':'あなたはまだ登録していません';
   }catch(e){}
 }
@@ -217,7 +227,7 @@ function openPanel(mode){
     $('pClose').textContent='もう一度';
   }else{
     $('pTitle').textContent='全国ランキング TOP'+TOP;
-    $('pSub').textContent=best?'自己ベスト '+best+'人抜き':'';
+    $('pSub').textContent=(best?'自己ベスト '+best+'人抜き　':'')+'（15分ごとに更新）';
     $('pClose').textContent='とじる';
   }
   const reg=Number(store.get('boxing_reg'))||0;
