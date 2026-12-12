@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>めんこ 3D叩きつけ試作</title>
+<meta name="claude:search" content="デコボコの3D地形に、指でスワイプしてめんこを叩きつける物理シミュレーションの試作です。指を離した所に、スワイプした向きから札が飛んできます。端末の傾きで視点を変えることもできます。スワイプが速いほど強く叩きつけられ、衝撃で周りの相手の札が跳ねてひっくり返ります。返した札は自分のものになり、場外に飛ぶこともあります。2本指で視点を回せます。">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#2a1a0e;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;font-family:"Hiragino Sans","Noto Sans JP","Yu Gothic",sans-serif;color:#fff}
+#stage,#stage canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#trail{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+#labels{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.lb{position:absolute;left:0;top:0;font-weight:900;white-space:nowrap;text-shadow:0 2px 0 #2a1407,0 0 6px #2a1407;transform-origin:center}
+#hud{position:fixed;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:flex-start;padding:max(10px,env(safe-area-inset-top)) 10px 0;gap:8px;pointer-events:none}
+#score{background:rgba(42,26,14,.82);border-radius:12px;padding:8px 12px;font-size:15px;font-weight:800;line-height:1.35}
+#score small{display:block;font-size:11px;font-weight:600;color:#e8cfa4}
+#btns{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;pointer-events:auto}
+#btns button{min-width:44px;height:44px;border:0;border-radius:12px;background:rgba(42,26,14,.82);color:#fff;font-size:15px;font-weight:800;font-family:inherit;padding:0 10px}
+#btns button:active{background:#d9482b}
+#btns button:focus-visible{outline:3px solid #ffd27a}
+#hint{position:fixed;left:50%;bottom:max(16px,env(safe-area-inset-bottom));transform:translateX(-50%);background:rgba(42,26,14,.82);border-radius:999px;padding:9px 18px;font-size:14px;font-weight:700;white-space:nowrap;pointer-events:none}
+#hint b{color:#ffd27a}
+#load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#2a1a0e;font-size:16px;color:#f5ead6;text-align:center;padding:20px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="load">めんこの場を準備中…</div>
+<div id="stage"></div>
+<svg id="trail"><polyline id="tl" fill="none" stroke="rgba(255,230,170,.85)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<div id="labels"></div>
+<div id="hud">
+ <div id="score">返した 0 / 6<small>場外 0　投げた 0</small></div>
+ <div id="btns">
+  <button id="bl" aria-label="視点を左に回す">↺</button>
+  <button id="br" aria-label="視点を右に回す">↻</button>
+  <button id="bv">視点</button>
+  <button id="bg">ジャイロ</button>
+  <button id="bn">新しい地形</button>
+ </div>
+</div>
+<div id="hint">指で<b>シュッ</b>とスワイプ。<b>離した所</b>に叩きつける</div>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+import * as CANNON from 'https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js';
+{
+const $=id=>document.getElementById(id);
+const S=16,N=41,ES=S/(N-1),G=25;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+// ---- 描画の準備 ----
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.toneMapping=THREE.ACESFilmicToneMapping;
+$('stage').appendChild(renderer.domElement);
+const dom=renderer.domElement;
+const scene=new THREE.Scene();
+scene.background=new THREE.Color('#f0c27f');scene.fog=new THREE.Fog('#f0c27f',34,70);
+const cam=new THREE.PerspectiveCamera(45,1,.1,200);
+scene.add(new THREE.HemisphereLight('#fff3dc','#6b4a2a',1.0));
+const sun=new THREE.DirectionalLight('#fff0d0',1.7);sun.position.set(7,15,9);sun.castShadow=true;
+Object.assign(sun.shadow.camera,{left:-12,right:12,top:12,bottom:-12,near:1,far:50});sun.shadow.mapSize.set(1024,1024);sun.shadow.bias=-.0008;
+scene.add(sun);
+const floorM=new THREE.Mesh(new THREE.PlaneGeometry(120,120),new THREE.MeshStandardMaterial({color:'#5a3b22',roughness:1}));
+floorM.rotation.x=-Math.PI/2;floorM.position.y=-6;floorM.receiveShadow=true;scene.add(floorM);
+
+// ---- 物理の準備 ----
+const world=new CANNON.World({gravity:new CANNON.Vec3(0,-G,0)});
+world.allowSleep=true;world.broadphase=new CANNON.SAPBroadphase(world);
+const mG=new CANNON.Material('g'),mC=new CANNON.Material('c');
+world.addContactMaterial(new CANNON.ContactMaterial(mG,mC,{friction:.45,restitution:.38}));
+world.addContactMaterial(new CANNON.ContactMaterial(mC,mC,{friction:.35,restitution:.2}));
+const floorB=new CANNON.Body({mass:0,material:mG,shape:new CANNON.Plane()});
+floorB.quaternion.setFromEuler(-Math.PI/2,0,0);floorB.position.y=-6;world.addBody(floorB);
+
+// ---- 地形 ----
+let H=[],tBody=null,tMesh=null;
+function genTerrain(){
+ const hills=[];for(let k=0;k<7;k++)hills.push({x:(Math.random()-.5)*S*.9,z:Math.random()*S*.45,a:(Math.random()<.7?1:-1)*(.35+Math.random()*1.1),s:1.2+Math.random()*2.2});
+ const ph=Math.random()*10;
+ const f=(x,z)=>{const az=Math.abs(z);let h=0;for(const q of hills)h+=q.a*Math.exp(-((x-q.x)**2+(az-q.z)**2)/(2*q.s*q.s));
+  h+=.09*Math.sin(x*1.7+ph)*Math.cos(az*1.3+ph);const e=Math.max(Math.abs(x),az)/(S/2);if(e>.84)h-=(e-.84)*5;return h;};
+ H=[];for(let i=0;i<N;i++){H.push([]);for(let j=0;j<N;j++)H[i].push(f(-S/2+i*ES,S/2-j*ES));}
+ if(tBody)world.removeBody(tBody);
+ tBody=new CANNON.Body({mass:0,material:mG});tBody.addShape(new CANNON.Heightfield(H,{elementSize:ES}));
+ tBody.position.set(-S/2,0,S/2);tBody.quaternion.setFromEuler(-Math.PI/2,0,0);world.addBody(tBody);
+ if(tMesh){scene.remove(tMesh);tMesh.geometry.dispose();}
+ let mn=1e9,mx=-1e9;for(const r of H)for(const h of r){mn=Math.min(mn,h);mx=Math.max(mx,h);}
+ const pos=[],col=[],idx=[],c1=new THREE.Color('#7a4c2a'),c2=new THREE.Color('#c09257'),c3=new THREE.Color('#79a04a'),t=new THREE.Color();
+ for(let i=0;i<N;i++)for(let j=0;j<N;j++){const h=H[i][j];pos.push(-S/2+i*ES,h,S/2-j*ES);const k=(h-mn)/(mx-mn||1);
+  t.copy(c1).lerp(c2,clamp(k*1.7,0,1));if(k>.62)t.lerp(c3,clamp((k-.62)*2.4,0,1));const n=(Math.random()-.5)*.06;col.push(t.r+n,t.g+n,t.b+n);}
+ for(let i=0;i<N-1;i++)for(let j=0;j<N-1;j++){const a=i*N+j,b=(i+1)*N+j,c=(i+1)*N+j+1,d=i*N+j+1;idx.push(a,b,d,b,c,d);}
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));g.setIndex(idx);g.computeVertexNormals();
+ tMesh=new THREE.Mesh(g,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.95,flatShading:false}));tMesh.receiveShadow=true;scene.add(tMesh);
+}
+function hAt(x,z){const fi=(x+S/2)/ES,fj=(S/2-z)/ES;if(fi<0||fj<0||fi>N-1||fj>N-1)return -99;const i=Math.min(N-2,fi|0),j=Math.min(N-2,fj|0),u=fi-i,v=fj-j;
+ return H[i][j]*(1-u)*(1-v)+H[i+1][j]*u*(1-v)+H[i][j+1]*(1-u)*v+H[i+1][j+1]*u*v;}
+
+// ---- 札 ----
+const COL={'鬼':'#7c2f8c','侍':'#b8332a','天':'#2a3f8f','弓':'#2f8a4c','歩':'#c98b2b','龍':'#1f7a7a','雷':'#d49a00','獅':'#b5562a','忍':'#3a3a4a','桜':'#c95b8a'};
+const TEAMC={P:'#2f6fd6',A:'#d23b2f'};
+const TX={};
+function tex(kind,team,k){const key=kind+team+(k||'');if(TX[key])return TX[key];
+ const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d');
+ if(kind==='f'){g.fillStyle=TEAMC[team];g.fillRect(0,0,256,256);g.fillStyle='#f6e8cc';g.fillRect(18,18,220,220);
+  g.fillStyle=COL[k]||'#555';g.beginPath();g.arc(128,128,90,0,7);g.fill();
+  g.strokeStyle='rgba(255,255,255,.4)';g.lineWidth=7;for(let i=0;i<12;i++){const a=i*.5236;g.beginPath();g.moveTo(128+Math.cos(a)*64,128+Math.sin(a)*64);g.lineTo(128+Math.cos(a)*86,128+Math.sin(a)*86);g.stroke();}
+  g.fillStyle='#fff';g.font='900 112px "Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif';g.textAlign='center';g.textBaseline='middle';g.fillText(k,128,134);}
+ else{g.fillStyle=TEAMC[team];g.fillRect(0,0,256,256);g.strokeStyle='rgba(255,255,255,.22)';g.lineWidth=8;for(let i=-256;i<512;i+=34){g.beginPath();g.moveTo(i,0);g.lineTo(i+256,256);g.stroke();}
+  g.fillStyle='rgba(255,255,255,.9)';g.font='900 50px "Hiragino Mincho ProN","Yu Mincho",serif';g.textAlign='center';g.textBaseline='middle';g.fillText('めんこ',128,130);}
+ const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;TX[key]=t;return t;}
+const cardGeo=new THREE.BoxGeometry(1.1,.07,1.1),sideMat=new THREE.MeshStandardMaterial({color:'#e9dcc0',roughness:.8});
+const HALF=new CANNON.Vec3(.55,.05,.55);
+let cards=[];
+function makeCard(team,k,p,q){
+ const front=new THREE.MeshStandardMaterial({map:tex('f',team,k),roughness:.65}),back=new THREE.MeshStandardMaterial({map:tex('b',team),roughness:.8});
+ const mesh=new THREE.Mesh(cardGeo,[sideMat,sideMat,front,back,sideMat,sideMat]);mesh.castShadow=true;mesh.receiveShadow=true;scene.add(mesh);
+ const body=new CANNON.Body({mass:1,material:mC,shape:new CANNON.Box(HALF),linearDamping:.05,angularDamping:.12,sleepSpeedLimit:.18,sleepTimeLimit:.35});
+ body.position.copy(p);if(q)body.quaternion.copy(q);world.addBody(body);
+ const c={team,k,mesh,body,back,out:false,cap:false,still:0,born:performance.now()};cards.push(c);return c;}
+function removeAll(){for(const c of cards){scene.remove(c.mesh);world.removeBody(c.body);c.mesh.material[2].dispose();c.mesh.material[3].dispose();}cards=[];}
+
+// ---- 状態 ----
+const ST={cap:0,out:0,thr:0,total:6};
+function setup(){removeAll();genTerrain();ST.cap=0;ST.out=0;ST.thr=0;
+ const ks=['鬼','侍','天','弓','歩','龍'];
+ for(let n=0;n<6;n++){let x=0,z=0;for(let t=0;t<40;t++){x=(Math.random()-.5)*8;z=(Math.random()-.5)*8;if(cards.every(c=>Math.hypot(c.body.position.x-x,c.body.position.z-z)>1.7))break;}
+  const q=new CANNON.Quaternion();q.setFromEuler(0,Math.random()*6.28,0);makeCard('A',ks[n],new CANNON.Vec3(x,hAt(x,z)+.35,z),q);}
+ score();}
+function score(){$('score').innerHTML=`返した ${ST.cap} / ${ST.total}<small>場外 ${ST.out}　投げた ${ST.thr}</small>`;}
+
+// ---- 演出 ----
+const labels=[];
+function label(text,p,color,big){const el=document.createElement('div');el.className='lb';el.textContent=text;el.style.color=color||'#fff';el.style.fontSize=(big?26:17)+'px';$('labels').appendChild(el);labels.push({el,p:p.clone(),t:0});}
+const rings=[];
+function ring(p,r,color){const m=new THREE.Mesh(new THREE.RingGeometry(.85,1,48),new THREE.MeshBasicMaterial({color,transparent:true,opacity:.9,side:THREE.DoubleSide,depthWrite:false}));
+ m.rotation.x=-Math.PI/2;m.position.set(p.x,Math.max(hAt(p.x,p.z),p.y-.3)+.06,p.z);scene.add(m);rings.push({m,r,t:0});}
+let shake=0;
+let AC=null;
+function thud(p){try{if(!AC)AC=new(window.AudioContext||window.webkitAudioContext)();const t=AC.currentTime,o=AC.createOscillator(),g=AC.createGain();o.type='triangle';o.frequency.setValueAtTime(140+p*80,t);o.frequency.exponentialRampToValueAtTime(36,t+.2);g.gain.setValueAtTime(.2+p*.6,t);g.gain.exponentialRampToValueAtTime(.001,t+.26);o.connect(g).connect(AC.destination);o.start(t);o.stop(t+.28);
+ const n=AC.createBufferSource(),b=AC.createBuffer(1,AC.sampleRate*.1,AC.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*(1-i/d.length)**2;n.buffer=b;const g2=AC.createGain();g2.gain.value=.15+.35*p;n.connect(g2).connect(AC.destination);n.start(t);}catch(e){}}
+
+// ---- 叩きつけ ----
+const PK=['雷','獅','忍','桜','侍','鬼'];let pkN=0;
+const shocks=[];
+function throwCard(aim,p,sdx,sdy){
+ const right=new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld,0);right.y=0;right.normalize();
+ const fwd=new THREE.Vector3();cam.getWorldDirection(fwd);fwd.y=0;fwd.normalize();
+ const dir=right.multiplyScalar(sdx).add(fwd.multiplyScalar(-sdy));if(dir.lengthSq()<1e-6)dir.set(0,0,-1);dir.normalize();
+ const r=Math.random()*p*p*1.0,a=Math.random()*6.283,tx=aim.x+Math.cos(a)*r,tz=aim.z+Math.sin(a)*r;
+ const vy=5+p*13,hs=1.5+p*7,ht=Math.max(hAt(tx,tz),-2),y0=ht+3.2,t=(-vy+Math.sqrt(vy*vy+2*G*3.14))/G;
+ const tilt=.06+p*.5,q=new CANNON.Quaternion();
+ q.setFromEuler((Math.random()-.5)*2*tilt,Math.random()*6.283,(Math.random()-.5)*2*tilt);
+ const c=makeCard('P',PK[pkN++%PK.length],new CANNON.Vec3(tx-dir.x*hs*t,y0,tz-dir.z*hs*t),q);
+ c.body.velocity.set(dir.x*hs,-vy,dir.z*hs);c.body.angularVelocity.set((Math.random()-.5)*p*5,0,(Math.random()-.5)*p*5);
+ c.hit=false;
+ c.body.addEventListener('collide',e=>{if(c.hit)return;c.hit=true;const iv=Math.abs(e.contact.getImpactVelocityAlongNormal());shocks.push({c,p,iv,x:c.body.position.x,y:c.body.position.y,z:c.body.position.z});});
+ ST.thr++;score();
+}
+const UP=new CANNON.Vec3(0,1,0),tmpV=new CANNON.Vec3();
+function doShock(s){
+ const p=s.p,Rf=.6+p*1.9,R=Rf+.5;
+ ring(new THREE.Vector3(s.x,s.y,s.z),R,s.c.team==='P'?'#fff4c8':'#ffd0c8');
+ shake=Math.max(shake,.05+p*.28);thud(p);try{navigator.vibrate&&navigator.vibrate(10+p*45);}catch(e){}
+ label(p<.3?'そっと':p<.7?'バシッ':'ドーン！',new THREE.Vector3(s.x,s.y+1.2,s.z),'#fff',p>=.7);
+ for(const c of cards){if(c===s.c||c.out)continue;const b=c.body,dx=b.position.x-s.x,dz=b.position.z-s.z,d=Math.hypot(dx,dz);if(d>R)continue;
+  const f=1-d/R,nx=d>1e-3?dx/d:Math.random()-.5,nz=d>1e-3?dz/d:Math.random()-.5;b.wakeUp();
+  const flip=clamp((R-d)/.5,0,1),vUp=2+5*flip+2*p;
+  b.velocity.x+=nx*1.4*f*(.5+p);b.velocity.z+=nz*1.4*f*(.5+p);b.velocity.y+=vUp;
+  const tFly=2*vUp/G,th=flip*Math.PI*(1+Math.random()*.3),w=th/Math.max(tFly,.15);
+  b.angularVelocity.x+=-nz*w;b.angularVelocity.z+=nx*w;
+ }}
+
+// ---- カメラ ----
+const CV={th:0,ph:.78,r:17,tth:0,tph:.78,tr:17};
+function updCam(dt){const k=1-Math.pow(.001,dt);CV.th+=(CV.tth-CV.th)*k;CV.ph+=(CV.tph-CV.ph)*k;CV.r+=(CV.tr-CV.r)*k;
+ const sx=(Math.random()-.5)*shake,sy=(Math.random()-.5)*shake;shake*=Math.pow(.01,dt);
+ GY.th+=(GY.tth-GY.th)*k*.6;GY.ph+=(GY.tph-GY.ph)*k*.6;const th=CV.th+GY.th,ph=clamp(CV.ph+GY.ph,.15,1.25);
+ cam.position.set(CV.r*Math.sin(ph)*Math.sin(th)+sx,CV.r*Math.cos(ph)+sy,CV.r*Math.sin(ph)*Math.cos(th));cam.lookAt(0,-.5,0);}
+$('bl').onclick=()=>{CV.tth-=Math.PI/4;};
+$('br').onclick=()=>{CV.tth+=Math.PI/4;};
+$('bv').onclick=()=>{CV.tph=CV.tph>.5?.28:.78;};
+$('bn').onclick=()=>{setup();};
+dom.addEventListener('wheel',e=>{CV.tr=clamp(CV.tr+e.deltaY*.01,9,26);e.preventDefault();},{passive:false});
+
+// ---- 照準 ----
+const ret=new THREE.Group();
+const ret1=new THREE.Mesh(new THREE.RingGeometry(.5,.62,40),new THREE.MeshBasicMaterial({color:'#ffffff',transparent:true,opacity:.95,side:THREE.DoubleSide,depthWrite:false}));
+const ret2=new THREE.Mesh(new THREE.RingGeometry(.96,1,48),new THREE.MeshBasicMaterial({color:'#ffd27a',transparent:true,opacity:.8,side:THREE.DoubleSide,depthWrite:false}));
+ret.add(ret1,ret2);ret.visible=false;scene.add(ret);
+const ray=new THREE.Raycaster(),ndc=new THREE.Vector2();
+function pick(e){const r=dom.getBoundingClientRect();ndc.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(ndc,cam);
+ const hit=ray.intersectObjects([tMesh,...cards.map(c=>c.mesh)],false)[0];return hit||null;}
+function showRet(hit){ret.visible=true;ret.position.copy(hit.point);const n=hit.face?hit.face.normal.clone().transformDirection(hit.object.matrixWorld):new THREE.Vector3(0,1,0);ret.position.addScaledVector(n,.05);ret.lookAt(hit.point.clone().add(n.multiplyScalar(2)));ret2.scale.setScalar(.6);}
+
+// ---- 操作 ----
+const ptrs=new Map();let aim=null,orb=null;
+const tl=$('tl');
+function speed(h){const now=h[h.length-1];let o=now;for(let i=h.length-1;i>=0;i--){if(now.t-h[i].t>90)break;o=h[i];}const dt=now.t-o.t;if(dt<8)return 0;return Math.hypot(now.x-o.x,now.y-o.y)/dt;}
+function hint(t){$('hint').innerHTML=t;}
+function drawTrail(){if(!aim){tl.setAttribute('points','');return;}tl.setAttribute('points',aim.h.map(q=>q.x+','+q.y).join(' '));}
+dom.addEventListener('pointerdown',e=>{e.preventDefault();try{dom.setPointerCapture(e.pointerId);}catch(_){}
+ ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(ptrs.size===1){aim={id:e.pointerId,sx:e.clientX,sy:e.clientY,h:[{x:e.clientX,y:e.clientY,t:performance.now()}]};const hit=pick(e);if(hit)showRet(hit);
+  try{if(!AC)AC=new(window.AudioContext||window.webkitAudioContext)();}catch(_){}}
+ else{aim=null;ret.visible=false;drawTrail();const a=[...ptrs.values()];orb={mx:(a[0].x+a[1].x)/2,my:(a[0].y+a[1].y)/2,d:Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y)};}
+});
+dom.addEventListener('pointermove',e=>{if(!ptrs.has(e.pointerId))return;e.preventDefault();ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(aim&&aim.id===e.pointerId){aim.h.push({x:e.clientX,y:e.clientY,t:performance.now()});if(aim.h.length>40)aim.h.shift();
+  const hit=pick(e);if(hit){showRet(hit);const p=clamp(speed(aim.h)/3.2,0,1);ret2.scale.setScalar(.6+p*p*1.0+.02);ret2.material.color.set(p<.3?'#bfe3ff':p<.7?'#ffd27a':'#ff6a4a');}else ret.visible=false;drawTrail();}
+ else if(orb&&ptrs.size>=2){const a=[...ptrs.values()],mx=(a[0].x+a[1].x)/2,my=(a[0].y+a[1].y)/2,d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);
+  CV.tth-=(mx-orb.mx)*.008;CV.tph=clamp(CV.tph+(my-orb.my)*.004,.2,1.15);if(orb.d>10)CV.tr=clamp(CV.tr*orb.d/Math.max(d,10),9,26);orb={mx,my,d};}
+});
+function up(e){if(!ptrs.has(e.pointerId))return;ptrs.delete(e.pointerId);
+ if(aim&&aim.id===e.pointerId){const h=aim.h;h.push({x:e.clientX,y:e.clientY,t:performance.now()});const dx=e.clientX-aim.sx,dy=e.clientY-aim.sy;
+  if(e.type==='pointerup'){
+   if(Math.hypot(dx,dy)<28)hint('指を置いたまま<b>シュッ</b>と動かして離してね');
+   else{const hit=pick(e);if(!hit)hint('地形の上で指を離してね');
+    else{const p=clamp(speed(h)/3.2,0,1);throwCard(hit.point,p,dx,dy);hint(`強さ <b>${Math.round(p*100)}%</b>`);}}}
+  aim=null;ret.visible=false;}
+ if(ptrs.size<2)orb=null;drawTrail();}
+dom.addEventListener('pointerup',up);dom.addEventListener('pointercancel',up);
+
+// ---- ジャイロ ----
+const GY={on:false,b0:null,g0:null,got:false,th:0,ph:0,tth:0,tph:0};
+$('bg').onclick=async()=>{
+ if(GY.on){GY.on=false;GY.tth=GY.tph=0;$('bg').textContent='ジャイロ';return;}
+ try{if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function'){const r=await DeviceOrientationEvent.requestPermission();if(r!=='granted'){hint('センサーの使用が許可されませんでした');return;}}}
+ catch(err){hint('ここではセンサーが使えません');return;}
+ GY.on=true;GY.b0=null;GY.got=false;$('bg').textContent='ジャイロ中';hint('置いた角度を水平として覚えます');
+ setTimeout(()=>{if(GY.on&&!GY.got){GY.on=false;$('bg').textContent='ジャイロ';hint('ここではセンサーが使えません');}},1800);};
+addEventListener('deviceorientation',e=>{if(!GY.on||e.beta==null)return;GY.got=true;if(GY.b0===null){GY.b0=e.beta;GY.g0=e.gamma;}
+ if(ptrs.size)return;const dz=v=>Math.abs(v)<2?0:v-Math.sign(v)*2;
+ const db=clamp(dz(e.beta-GY.b0),-30,30),dg=clamp(dz(e.gamma-GY.g0),-30,30);GY.tth=dg/30*.6;GY.tph=db/30*.35;});
+
+// ---- 判定 ----
+function judge(dt){
+ for(const c of cards){if(c.out)continue;const b=c.body;
+  if(b.position.y<-3.5||Math.abs(b.position.x)>S/2+1.5||Math.abs(b.position.z)>S/2+1.5){c.out=true;if(c.team==='A'&&!c.cap){ST.out++;label('場外',new THREE.Vector3(b.position.x,Math.max(b.position.y,-2)+1,b.position.z),'#ffd0a0');}score();continue;}
+  const slow=b.velocity.length()<.25&&b.angularVelocity.length()<.4;c.still=slow?c.still+dt:0;
+  if(c.team==='A'&&!c.cap&&c.still>.5){b.quaternion.vmult(UP,tmpV);if(tmpV.y<-.3){c.cap=true;ST.cap++;c.back.map=tex('b','P');c.back.needsUpdate=true;
+   label('返した！',new THREE.Vector3(b.position.x,b.position.y+1,b.position.z),'#9fd8ff',true);score();
+   if(ST.cap+ST.out>=ST.total)setTimeout(()=>label(ST.cap===ST.total?'全部返した！':'おしまい',new THREE.Vector3(0,3,0),'#ffd27a',true),500);}}
+ }}
+function safety(){for(const c of cards){const b=c.body,h=hAt(b.position.x,b.position.z);if(h>-50&&b.position.y<h-.05){b.position.y=h+.06;if(b.velocity.y<0)b.velocity.y*=-.3;}}}
+
+// ---- ループ ----
+function resize(){renderer.setSize(innerWidth,innerHeight,false);cam.aspect=innerWidth/innerHeight;cam.fov=cam.aspect<.75?60:45;cam.updateProjectionMatrix();}
+addEventListener('resize',resize);resize();
+setup();updCam(1);
+const v3=new THREE.Vector3();
+let last=performance.now();
+function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;
+ world.step(1/180,dt,8);while(shocks.length)doShock(shocks.shift());safety();
+ for(const c of cards){c.mesh.position.copy(c.body.position);c.mesh.quaternion.copy(c.body.quaternion);}
+ judge(dt);updCam(dt);
+ for(let i=rings.length-1;i>=0;i--){const g=rings[i];g.t+=dt;const k=g.t/.45;g.m.scale.setScalar(g.r*(.25+.75*Math.sqrt(Math.min(k,1))));g.m.material.opacity=.9*(1-k);if(k>=1){scene.remove(g.m);g.m.geometry.dispose();g.m.material.dispose();rings.splice(i,1);}}
+ for(let i=labels.length-1;i>=0;i--){const l=labels[i];l.t+=dt;v3.copy(l.p);v3.y+=l.t*.8;v3.project(cam);
+  l.el.style.transform=`translate(${(v3.x*.5+.5)*innerWidth}px,${(-v3.y*.5+.5)*innerHeight}px) translate(-50%,-50%) scale(${l.t<.12?1.4-l.t*3.3:1})`;
+  l.el.style.opacity=l.t<.9?1:Math.max(0,(1.2-l.t)/.3);if(l.t>1.2){l.el.remove();labels.splice(i,1);}}
+ renderer.render(scene,cam);requestAnimationFrame(loop);}
+$('load').remove();
+requestAnimationFrame(loop);
+}
+</script>
+<script>
+setTimeout(()=>{const l=document.getElementById('load');if(l)l.textContent='読み込めませんでした。通信状況を確かめて、もう一度開いてください。';},12000);
+</script>
+</body>
+</html>
