@@ -97,7 +97,7 @@ const P={hp:100,st:100,x:0,y:0,dodge:null,punch:null,q:null,stun:0,hurt:0,hurtDi
 const E={};
 function newEnemy(){
   const L=G.level;
-  Object.assign(E,{max:90+25*(L-1),hp:90+25*(L-1),state:'idle',t:1200,atk:null,guard:null,gt:800,mixHand:1,whiff:false,
+  Object.assign(E,{max:90+16*(L-1),hp:90+16*(L-1),state:'idle',t:1200,atk:null,guard:null,gt:800,mixHand:1,whiff:false,
     combo:0,x:0,ph:Math.random()*6,hitT:0,hitDir:0,fall:0,teleDur:1,
     col:COLS[(L-1)%COLS.length],skin:['#e2b08a','#c98f65','#f0c9a4','#a9744f'][(L-1)%4],
     pose:{rot:0,crouch:0,zoom:1},hitKind:'head',gs:null,sd:150,
@@ -118,7 +118,7 @@ newEnemy();
 const $=id=>document.getElementById(id);
 const FS='https://firestore.googleapis.com/v1/projects/daisotu-boxing/databases/(default)/documents';
 const store={get(k){try{return localStorage.getItem(k);}catch(e){return null;}},set(k,v){try{localStorage.setItem(k,v);}catch(e){}}};
-let panelMode='view',myDoc=null;
+let panelMode='view';
 async function loadRank(){
   const r=await fetch(FS+':runQuery',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({structuredQuery:{from:[{collectionId:'boxing_scores'}],orderBy:[{field:{fieldPath:'ko'},direction:'DESCENDING'}],limit:30}})});
@@ -128,11 +128,31 @@ async function loadRank(){
     return{id:x.document.name,name:String((f.name&&f.name.stringValue)||'ななし'),ko:Number((f.ko&&f.ko.integerValue)||0),at:String((f.at&&f.at.timestampValue)||'')};
   }).sort((a,b)=>b.ko-a.ko||(a.at<b.at?-1:1)).slice(0,10);
 }
+const KEY='AIzaSyDUOEdYZkOujAd1hRBckJ9ZL6II7C45eKE'; // Firebaseのウェブ用の公開キー（秘密ではない）
+const DOCS='projects/daisotu-boxing/databases/(default)/documents/boxing_scores/';
+// 匿名ログイン：この端末だけの番号（uid）をもらう。2回目からは同じ番号を使う
+async function authToken(){
+  const rt=store.get('boxing_rt');
+  if(rt){
+    const r=await fetch('https://securetoken.googleapis.com/v1/token?key='+KEY,{method:'POST',
+      headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=refresh_token&refresh_token='+encodeURIComponent(rt)});
+    if(r.ok){const j=await r.json();store.set('boxing_rt',j.refresh_token);store.set('boxing_uid',j.user_id);return{tok:j.id_token,uid:j.user_id};}
+    if(r.status!==400)throw new Error('auth '+r.status);
+  }
+  const r=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signUp?key='+KEY,{method:'POST',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({returnSecureToken:true})});
+  if(!r.ok)throw new Error('signup '+r.status);
+  const j=await r.json();store.set('boxing_rt',j.refreshToken);store.set('boxing_uid',j.localId);
+  return{tok:j.idToken,uid:j.localId};
+}
+// 自分の行（1人1行）を書きかえる。前より高い記録の時だけ通る
 async function sendScore(name,ko){
-  const r=await fetch(FS+'/boxing_scores',{method:'POST',headers:{'Content-Type':'application/json'},
+  const a=await authToken();
+  const r=await fetch(FS+'/boxing_scores/'+a.uid,{method:'PATCH',headers:{'Content-Type':'application/json',Authorization:'Bearer '+a.tok},
     body:JSON.stringify({fields:{name:{stringValue:name},ko:{integerValue:String(ko)},at:{timestampValue:new Date().toISOString()}}})});
+  if(r.status===403)return'kept';
   if(!r.ok)throw new Error('send '+r.status);
-  return (await r.json()).name;
+  return'saved';
 }
 function cleanName(s){return Array.from(String(s).replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g,'').trim()).slice(0,10).join('');}
 async function showRank(){
@@ -142,7 +162,7 @@ async function showRank(){
     const rows=await loadRank();ol.textContent='';
     if(!rows.length){const e=document.createElement('li');e.textContent='まだ記録がありません。最初の1人になろう';ol.appendChild(e);return;}
     rows.forEach((r,i)=>{
-      const e=document.createElement('li');if(r.id===myDoc)e.className='me';
+      const e=document.createElement('li');if(r.id===DOCS+store.get('boxing_uid'))e.className='me';
       for(const [c,v] of [['rk',(i+1)+'位'],['nm',r.name],['ko',r.ko+'人抜き']]){const sp=document.createElement('span');sp.className=c;sp.textContent=v;e.appendChild(sp);}
       ol.appendChild(e);
     });
@@ -161,10 +181,13 @@ function openPanel(mode){
     $('pSub').textContent=best?'自己ベスト '+best+'人抜き':'';
     $('pClose').textContent='とじる';
   }
-  const can=mode==='lose'&&G.ko>=1&&!G.sent;
+  const reg=Number(store.get('boxing_reg'))||0;
+  const can=mode==='lose'&&G.ko>=1&&!G.sent&&G.ko>reg;
   $('pForm').hidden=!can;$('pSend').disabled=false;
   $('pName').value=store.get('boxing_name')||'';
-  $('pMsg').textContent=mode==='lose'&&G.ko<1?'1人でも倒すとランキングに登録できます':can?'名前を入れて登録すると、全国ランキングに載ります':'';
+  $('pMsg').textContent=mode!=='lose'?'':G.ko<1?'1人でも倒すとランキングに登録できます':
+    can?(reg?'記録更新！登録すると、前の記録（'+reg+'人抜き）と入れかわります':'名前を入れて登録すると、全国ランキングに載ります'):
+    G.sent?'':'ランキングの記録（'+reg+'人抜き）はそのまま残ります';
   $('panel').hidden=false;showRank();
 }
 $('pForm').addEventListener('submit',async e=>{
@@ -174,9 +197,12 @@ $('pForm').addEventListener('submit',async e=>{
   if(!name){$('pMsg').textContent='名前を入れてください';return;}
   $('pSend').disabled=true;$('pMsg').textContent='送信中…';
   try{
-    myDoc=await sendScore(name,Math.min(200,G.ko));
+    const had=Number(store.get('boxing_reg'))||0,res=await sendScore(name,Math.min(200,G.ko));
     G.sent=true;store.set('boxing_name',name);
-    $('pForm').hidden=true;$('pMsg').textContent='登録しました';showRank();
+    if(res==='saved')store.set('boxing_reg',String(G.ko));
+    $('pForm').hidden=true;
+    $('pMsg').textContent=res==='kept'?'これまでの記録のほうが高いので、ランキングはそのままです':had?'記録を更新しました':'登録しました';
+    showRank();
   }catch(err){$('pSend').disabled=false;$('pMsg').textContent='送信できませんでした。もう一度ためしてください';}
 });
 $('pClose').addEventListener('click',()=>{
@@ -293,7 +319,7 @@ function pickGuard(){
 }
 function setGuard(g){
   E.guard=g;if(g==='mix')E.mixHand=Math.random()<.5?-1:1;
-  E.gt=Math.max(450,1000-90*(G.level-1))+Math.random()*500;
+  E.gt=Math.max(520,1000-45*(G.level-1))+Math.random()*500;
 }
 function guardFor(type){
   const c=Object.keys(BLOCKS).filter(g=>BLOCKS[g].includes(type));
@@ -331,14 +357,14 @@ function enemyStartAtk(fast){
   const L=G.level,kinds=L>=2?['straight','straight','hook','hook','upper']:['straight','straight','hook'];
   const kind=kinds[Math.floor(Math.random()*kinds.length)];
   E.atk={kind,hand:Math.random()<.5?-1:1};
-  E.teleDur=Math.max(280,640-45*(L-1))*(kind==='upper'?1.15:1)*(fast?.7:1);
+  E.teleDur=Math.max(340,640-22*(L-1))*(kind==='upper'?1.15:1)*(fast?.82:1);
   E.state='tele';E.t=E.teleDur;E.guard=null;
 }
 function enemyIdle(){
   const L=G.level;
-  E.state='idle';E.t=Math.max(350,900-80*(L-1))+Math.random()*900;
+  E.state='idle';E.t=Math.max(480,900-40*(L-1))+Math.random()*900;
   E.guard=null;pickGuard();E.atk=null;E.whiff=false;
-  E.combo=Math.random()<Math.min(.6,.12*(L-1))?1:0;
+  E.combo=Math.random()<Math.min(.4,.05*(L-1))?1:0;
 }
 function resolveEnemyHit(){
   const a=E.atk,dg=P.dodge&&P.dodge.t>DODGE_FROM&&P.dodge.t<DODGE_TO?P.dodge.dir:null;
@@ -350,7 +376,7 @@ function resolveEnemyHit(){
     E.state='recover';E.t=820;E.whiff=true;
     float(W/2,H*.62,'よけた!','#7fffb0',26);
   }else{
-    const dmg=Math.round(E_DMG[a.kind]*(1+.12*(G.level-1)));
+    const dmg=Math.round(E_DMG[a.kind]*Math.min(1.6,1+.06*(G.level-1)));
     P.hp-=dmg;P.punch=null;P.q=null;P.stun=220;P.hurt=1;P.hurtDir=-a.hand;
     G.flash=1;G.shake=16;sfx('hurt');buzz(60);
     float(W/2,H*.6,'-'+dmg,'#ff5a5a',30);
