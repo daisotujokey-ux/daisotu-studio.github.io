@@ -1,9 +1,14 @@
 # スワイプボクシングのランキングを15分おきに ranking-data ブランチの ranking.json に書き出す。
 # 定期実行は既定のブランチ(main)に置いたファイルだけが動くので、このファイルは main に置いている。
+#
+# GitHubの定期実行(schedule)は数時間おきにしか来ないことがあるので、1回動き出したら
+# 約5時間半のあいだ自分で15分おきに書き出し、終わる時に次の1回を自分で予約する。
+# 同時に動くのは1つだけ(concurrency)。止まってしまった時は、Actions の画面で
+# 「Run workflow」を押すか、次の定期実行が来れば、また動き出す。
 name: boxing-ranking
 on:
   schedule:
-    - cron: '3,18,33,48 * * * *'
+    - cron: '7 * * * *'
   workflow_dispatch:
   push:
     branches: [main]
@@ -12,26 +17,40 @@ on:
       - .github/workflows/boxing-ranking.yml
 permissions:
   contents: write
+  actions: write
 concurrency:
   group: boxing-ranking
   cancel-in-progress: false
 jobs:
   snapshot:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
-      - name: Read ranking from Firestore
-        run: node scripts/boxing-ranking.mjs out/ranking.json
-      - name: Publish to ranking-data branch
+      - name: Write ranking.json every 15 minutes
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          [ -f out/ranking.json ] || { echo "nothing to publish"; exit 0; }
-          cd out
-          git init -q -b ranking-data
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add ranking.json
-          git commit -q -m "ranking snapshot"
-          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ranking-data
+          end=$(( $(date +%s) + 19800 ))
+          while :; do
+            rm -rf out
+            node scripts/boxing-ranking.mjs out/ranking.json || true
+            if [ -f out/ranking.json ]; then
+              (
+                cd out
+                git init -q -b ranking-data
+                git config user.name "github-actions[bot]"
+                git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                git add ranking.json
+                git commit -q -m "ranking snapshot"
+                git push -q -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ranking-data
+              ) || echo "publish failed"
+            fi
+            [ "$(date +%s)" -ge "$end" ] && break
+            sleep 870
+          done
+      - name: Hand over to the next run
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run boxing-ranking.yml --repo "$GITHUB_REPOSITORY" --ref main || echo "handover failed"
