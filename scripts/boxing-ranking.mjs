@@ -1,6 +1,6 @@
 // スワイプボクシングの全国ランキングを1枚のファイル(ranking.json)に書き出す。
 // ゲームはこのファイルを読むので、Firestoreの読み取り(無料枠は1日5万回)をほとんど使わない。
-// 使い方: node scripts/boxing-ranking.mjs out/ranking.json
+// 使い方: node scripts/boxing-ranking.mjs out/ranking.json  （GitHub Actions の boxing-ranking から呼ばれる）
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
