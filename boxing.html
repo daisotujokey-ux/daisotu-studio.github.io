@@ -148,20 +148,22 @@ async function loadDirect(){
   });
   return{rows,total:rows.length<TOP?rows.length:await countScores(null)};
 }
-// 2分以内は読み直さない。読めない時は、前に読んだものを使う
+// ファイルは2分以内なら読み直さない。ファイルが無い・古い（書き出しが止まっている）時だけ
+// Firestoreを直接読み、その結果は30分使い回す（無料枠の節約）。どちらも読めない時は前に読んだものを使う
 async function loadSnap(){
   const c=readSnap();
-  if(c&&Math.abs(Date.now()-c.f)<120000)return c;
-  let j=null;
+  if(c&&Math.abs(Date.now()-c.f)<(c.src==='direct'?30*60000:120000))return c;
+  let j=null,src='file';
   try{
     const r=await fetch(RANK_URL+'?b='+Math.floor(Date.now()/300000),{cache:'no-store'});
     if(!r.ok)throw new Error('snap '+r.status);
     j=await r.json();
+    if(!(Date.now()-Date.parse(j.t)<40*60000))throw new Error('stale');
   }catch(e){
-    if(c)return c;
-    j=await loadDirect();
+    try{j=await loadDirect();src='direct';}
+    catch(e2){if(c)return c;throw e2;}
   }
-  snap={f:Date.now(),total:Number(j.total)||0,rows:(j.rows||[]).slice(0,TOP).map(x=>({id:String(x.id),name:String(x.name),ko:Number(x.ko)||0,at:String(x.at||'')}))};
+  snap={f:Date.now(),src,total:Number(j.total)||0,rows:(j.rows||[]).slice(0,TOP).map(x=>({id:String(x.id),name:String(x.name),ko:Number(x.ko)||0,at:String(x.at||'')}))};
   store.set('boxing_snap',JSON.stringify(snap));
   return snap;
 }
