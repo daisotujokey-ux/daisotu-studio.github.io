@@ -1,4 +1,5 @@
-# スワイプボクシングのランキングを15分おきに ranking-data ブランチの ranking.json に書き出す。
+# スワイプボクシング(ranking.json)と登棒男(noboo-ranking.json)のランキングを
+# 15分おきに ranking-data ブランチに書き出す。
 # 定期実行は既定のブランチ(main)に置いたファイルだけが動くので、このファイルは main に置いている。
 #
 # GitHubの定期実行(schedule)は数時間おきにしか来ないことがあるので、1回動き出したら
@@ -14,6 +15,7 @@ on:
     branches: [main]
     paths:
       - scripts/boxing-ranking.mjs
+      - scripts/noboo-ranking.mjs
       - .github/workflows/boxing-ranking.yml
 permissions:
   contents: write
@@ -27,21 +29,26 @@ jobs:
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
-      - name: Write ranking.json every 15 minutes
+      - name: Write ranking files every 15 minutes
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           end=$(( $(date +%s) + 19800 ))
           while :; do
-            rm -rf out
+            rm -rf out && mkdir -p out
+            # 読めなかった時は前のファイルを残す（ブランチは毎回1コミットで上書きするため）
+            for f in ranking.json noboo-ranking.json; do
+              curl -fsS "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/ranking-data/$f" -o "out/$f" || rm -f "out/$f"
+            done
             node scripts/boxing-ranking.mjs out/ranking.json || true
-            if [ -f out/ranking.json ]; then
+            node scripts/noboo-ranking.mjs out/noboo-ranking.json || true
+            if ls out/*.json >/dev/null 2>&1; then
               (
                 cd out
                 git init -q -b ranking-data
                 git config user.name "github-actions[bot]"
                 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-                git add ranking.json
+                git add *.json
                 git commit -q -m "ranking snapshot"
                 git push -q -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ranking-data
               ) || echo "publish failed"
