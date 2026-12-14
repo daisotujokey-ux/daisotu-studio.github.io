@@ -392,9 +392,9 @@ async function loadDirect(){
   });
   return{rows,total:rows.length<TOP?rows.length:await countScores(null)};
 }
-async function loadSnap(){
+async function loadSnap(force){
   const c=readSnap();
-  if(c&&Math.abs(Date.now()-c.f)<(c.src==='direct'?30*60000:120000))return c;
+  if(c&&!force&&Math.abs(Date.now()-c.f)<(c.src==='direct'?3*60000:120000))return c;
   let j=null,src='file';
   try{
     const r=await fetch(RANK_URL+'?b='+Math.floor(Date.now()/300000),{cache:'no-store'});
@@ -462,11 +462,11 @@ async function sendScore(name,m){
 }
 function cleanName(s){return Array.from(String(s).replace(/[\u0000-\u001f\u007f​-‏‪-‮⁦-⁩]/g,'').trim()).slice(0,10).join('');}
 let rankSeq=0;
-async function showRank(){
+async function showRank(force){
   const seq=++rankSeq,ol=$('pList'),me=$('pMe');ol.textContent='';me.textContent='';
   const li=document.createElement('li');li.textContent='読みこみ中…';ol.appendChild(li);
   let d;
-  try{d=withMine(await loadSnap());}
+  try{d=withMine(await loadSnap(force));}
   catch(e){if(seq!==rankSeq)return;ol.textContent='';const er=document.createElement('li');er.textContent='ランキングを読みこめませんでした';ol.appendChild(er);return;}
   if(seq!==rankSeq)return;
   const rows=d.rows;ol.textContent='';
@@ -522,7 +522,7 @@ $('pForm').addEventListener('submit',async e=>{
     if(res==='saved'){store.set('noboo_at',new Date().toISOString());store.set('noboo_myrank','');}
     $('pForm').hidden=true;
     $('pMsg').textContent=res==='kept'?'これまでの記録のほうが高いので、ランキングはそのままです':had?'記録を更新しました':'登録しました';
-    showRank();
+    showRank(true);
   }catch(err){$('pSend').disabled=false;$('pMsg').textContent='送信できませんでした。あとで「全国ランキング」からも登録できます';}
 });
 // 入力欄ではページのスクロール止めを外す
